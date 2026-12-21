@@ -451,6 +451,8 @@ select#scanMeal{width:100%}
 .card{padding:var(--space-5)}
 .section-head h2{letter-spacing:-.01em}
 .sport-line{flex-wrap:wrap;row-gap:2px}
+
+.import-backdrop{z-index:120}
 </style>
 </head>
 <body>
@@ -511,7 +513,8 @@ const DEFAULTS={
   onboarded:false,  // onboarding court déjà vu (v4)
   facePhoto:null,faceDate:null,
   reminder:{enabled:false,time:'21:00'}, // rappel preuve du soir (v5)
-  scans:[],coachLog:[] // scan score + chat coach (v6)
+  scans:[],coachLog:[], // scan score + chat coach (v6)
+  importedProofs:[] // identifiants des preuves importées par lien (anti-doublon)
 };
 let S=load();
 function load(){try{const raw=localStorage.getItem(KEY);if(!raw)return structuredClone(DEFAULTS);
@@ -2149,6 +2152,104 @@ render();
 const platParam=new URLSearchParams(location.search).get('plat');
 if(platParam!==null&&MEALS[+platParam])openMeal(+platParam);
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
+
+/* ===== Import preuve du soir par lien : #preuve=<base64url JSON> =====
+   Muse prépare le lien, Owen touche, confirme, c'est enregistré localement.
+   Le fragment n'est jamais envoyé à un serveur (règle des URL). */
+function b64urlDecode(str){
+  const b64=str.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-str.length%4)%4);
+  const bin=atob(b64),bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes)}
+function cleanProofFragment(){history.replaceState(null,'',location.pathname+location.search)}
+function sanitizeProof(raw){
+  if(!raw||typeof raw!=='object')return null;
+  const clamp=(v,max)=>Math.max(0,Math.min(max,Math.round(Number(v)||0)));
+  const date=/^\d{4}-\d{2}-\d{2}$/.test(raw.date||'')?raw.date:todayStr();
+  const meals=(Array.isArray(raw.meals)?raw.meals:[]).slice(0,12).map(m=>({
+    name:String(m.name||'Repas').slice(0,120),
+    qty:String(m.qty||'').slice(0,80),
+    kcal:clamp(m.kcal,10000),protein:clamp(m.protein,1000)})).filter(m=>m.kcal>0||m.protein>0);
+  return{id:String(raw.id||'').slice(0,80),date,
+    type:['calme','actif','foot'].includes(raw.type)?raw.type:null,
+    meals,steps:raw.steps===undefined?null:clamp(raw.steps,200000),
+    sport:raw.sport===undefined?null:String(raw.sport||'').slice(0,60),
+    water:raw.water===undefined?null:clamp(raw.water,30),
+    note:String(raw.note||'').slice(0,240)}}
+function proofAlreadyImported(p){
+  if(!p.id)return false;
+  if((S.importedProofs||[]).includes(p.id))return true;
+  const d=S.days[p.date];
+  return !!(d&&(d.meals||[]).some(m=>m.importId===p.id))}
+function applyProofImport(p){
+  const d=day(p.date);
+  if(p.type)d.type=p.type;
+  if(p.meals.length){
+    const oldK=(d.meals||[]).reduce((a,m)=>a+(m.kcal||0),0);
+    const oldP=(d.meals||[]).reduce((a,m)=>a+(m.protein||0),0);
+    const baseK=Math.max(0,(d.kcal||0)-oldK),baseP=Math.max(0,(d.protein||0)-oldP);
+    p.meals.forEach(m=>d.meals.push({name:m.qty?m.name+' — '+m.qty:m.name,
+      kcal:m.kcal,protein:m.protein,importId:p.id||undefined}));
+    d.kcal=baseK+d.meals.reduce((a,m)=>a+(m.kcal||0),0);
+    d.protein=baseP+d.meals.reduce((a,m)=>a+(m.protein||0),0)}
+  if(p.steps!==null)d.steps=p.steps;
+  if(p.sport!==null)d.sport=p.sport;
+  if(p.water!==null)d.water=p.water;
+  d.proof=true;
+  if(p.id){S.importedProofs=S.importedProofs||[];S.importedProofs.push(p.id)}
+  save()}
+function showProofImport(p){
+  $('#intro')?.classList.add('hidden');
+  closeSheet();
+  const already=proofAlreadyImported(p);
+  const totK=p.meals.reduce((a,m)=>a+m.kcal,0),totP=p.meals.reduce((a,m)=>a+m.protein,0);
+  const dateLabel=new Date(p.date+'T12:00').toLocaleDateString('fr-FR',
+    {weekday:'long',day:'numeric',month:'long'});
+  const el=document.createElement('div');el.id='sheet';
+  el.className='sheet-backdrop import-backdrop';
+  el.innerHTML=`<div class="sheet" role="dialog" aria-modal="true" aria-label="Ajouter à ta journée">
+    <div class="sheet-body" style="padding-top:28px">
+      <div class="eyebrow">Preuve du soir préparée pour toi</div>
+      <h2 class="sheet-title" style="margin-top:6px">${already?'Déjà ajouté':'Ajouter à ta journée ?'}</h2>
+      <p class="muted" style="margin:8px 0 0;text-transform:capitalize">${esc(dateLabel)}${p.type?' · journée '+esc(p.type):''}</p>
+      ${p.meals.length?`<div class="list" style="margin-top:16px">${p.meals.map(m=>`
+        <div class="row-item"><span class="grow"><span class="title">${esc(m.name)}</span>
+        ${m.qty?`<div class="sub">${esc(m.qty)}</div>`:''}</span>
+        <span class="nums">≈ ${fmt(m.kcal)}<small>kcal · ${fmt(m.protein)} g prot.</small></span></div>`).join('')}</div>`:''}
+      <div class="sheet-nums">
+        <div><b>≈ ${fmt(totK)}</b><span>kcal estimées</span></div>
+        <div><b>≈ ${fmt(totP)} g</b><span>protéines estimées</span></div>
+        ${p.steps!==null?`<div><b>${fmt(p.steps)}</b><span>pas</span></div>`:''}
+      </div>
+      <p class="small" style="margin:0">Sport : <b>${p.sport?esc(p.sport):'aucun aujourd’hui'}</b>${p.water!==null?' · Eau : '+p.water+' verre(s)':''}</p>
+      ${p.note?`<p class="small" style="margin:10px 0 0">${esc(p.note)}</p>`:''}
+      <p class="small" style="margin:12px 0 0">Estimation honnête, modifiable après dans Repas. Tout reste sur ton téléphone, rien n’est envoyé.</p>
+      ${already?`<p class="small" style="margin:12px 0 0"><b>Cette preuve est déjà dans ta journée.</b> Rien n’a été doublé.</p>
+      <button class="btn-primary mt" id="proofOk">${ic('check')}OK</button>`
+      :`<button class="btn-primary mt" id="proofAdd">${ic('check')}Ajouter à ma journée</button>
+      <button class="btn-ghost mt" id="proofIgnore">Ignorer</button>`}
+    </div></div>`;
+  document.body.appendChild(el);document.body.classList.add('sheet-open');
+  requestAnimationFrame(()=>el.classList.add('open'));
+  const done=msg=>{cleanProofFragment();closeSheet();tab='today';render();scrollTo({top:0});
+    if(msg)setTimeout(()=>toast(msg),80)};
+  const add=$('#proofAdd');if(add)add.onclick=()=>{
+    if(proofAlreadyImported(p)){done('Déjà ajouté, rien doublé');return}
+    applyProofImport(p);buzz([18,40,18]);
+    const d=day(p.date);
+    done('Preuve ajoutée · score '+fr(score(d))+'/10 · série '+streak()+' j');
+    setTimeout(confetti,300)};
+  const ign=$('#proofIgnore');if(ign)ign.onclick=()=>done('Ignoré, rien ajouté');
+  const ok=$('#proofOk');if(ok)ok.onclick=()=>done(null)}
+function checkProofFragment(){
+  const m=location.hash.match(/[#&]preuve=([A-Za-z0-9\-_]+)/);
+  if(!m)return;
+  try{const p=sanitizeProof(JSON.parse(b64urlDecode(m[1])));
+    if(p)showProofImport(p);else{cleanProofFragment();toast('Lien de preuve illisible, rien ajouté')}}
+  catch(e){cleanProofFragment();toast('Lien de preuve illisible, rien ajouté')}}
+window.addEventListener('hashchange',checkProofFragment);
+checkProofFragment();
 </script>
 </body>
 </html>
