@@ -453,6 +453,10 @@ select#scanMeal{width:100%}
 .sport-line{flex-wrap:wrap;row-gap:2px}
 
 .import-backdrop{z-index:120}
+
+.guide-steps{margin:14px 0;padding-left:22px;display:grid;gap:10px;color:var(--muted);font-size:14px;line-height:1.5}
+.guide-steps b{color:var(--text)}
+code{display:block;word-break:break-all;background:var(--bg-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:12.5px;color:var(--gold-text)}
 </style>
 </head>
 <body>
@@ -514,7 +518,8 @@ const DEFAULTS={
   facePhoto:null,faceDate:null,
   reminder:{enabled:false,time:'21:00'}, // rappel preuve du soir (v5)
   scans:[],coachLog:[], // scan score + chat coach (v6)
-  importedProofs:[] // identifiants des preuves importées par lien (anti-doublon)
+  importedProofs:[], // identifiants des preuves importées par lien (anti-doublon)
+  stepsImports:{} // date -> pas importés depuis Santé (anti-doublon)
 };
 let S=load();
 function load(){try{const raw=localStorage.getItem(KEY);if(!raw)return structuredClone(DEFAULTS);
@@ -964,12 +969,21 @@ function viewActivity(){const d=day(),p=S.profile;
   <text x="${56+i*86}" y="204" fill="${x.today?'#fafafa':'#71717a'}" font-size="14" font-weight="${x.today?'700':'400'}" text-anchor="middle">${esc(x.label)}</text>
   ${x.steps?`<text x="${56+i*86}" y="${170-h}" fill="#a1a1aa" font-size="12" text-anchor="middle">${fmt(x.steps)}</text>`:''}`}).join('')}
   </svg></div></div>
-  <div class="section"><div class="section-head"><h2>Apple Santé</h2></div>
+  <div class="section"><div class="section-head"><h2>Pas automatiques · Apple Santé</h2>
+  <span class="hint">réglage une seule fois</span></div>
   <div class="card">
-  <p class="muted" style="margin-top:0">Un site web ne lit pas Santé directement. Crée un raccourci iOS qui lit tes pas du jour, puis ouvre cette adresse :</p>
-  <code>${esc(location.origin+location.pathname)}#sante-pas=RESULTAT</code>
-  <p class="small">Remplace RESULTAT par la variable numérique de Raccourcis. Les pas s’enregistrent sur ton téléphone et le fragment disparaît de l’adresse.</p>
-  <label class="f" style="margin-top:16px">Ou saisis tes pas<input type="number" id="stepsManual" min="0" inputmode="numeric" value="${d.steps||''}" placeholder="9 200"></label>
+  <p class="muted" style="margin-top:0">Un site web ne peut pas lire Apple Santé tout seul, c’est une règle d’iOS. Le pont officiel, c’est un <b>raccourci iOS</b> : tu le règles une fois, ensuite tes pas arrivent ici tout seuls chaque soir, sans rien saisir.</p>
+  <ol class="guide-steps">
+    <li><b>Crée le raccourci.</b> Ouvre l’app <b>Raccourcis</b>, touche <b>+</b>, nomme-le <b>« Pas Owen »</b>.</li>
+    <li><b>Lis tes pas du jour.</b> Ajoute l’action <b>« Rechercher des échantillons de santé »</b> : Type = <b>Pas</b>, Date de début = <b>Aujourd’hui</b>. Autorise l’accès à Santé quand iOS le demande.</li>
+    <li><b>Additionne.</b> Ajoute <b>« Calculer les statistiques »</b> : opération <b>Somme</b>, sur la valeur des échantillons. Tu obtiens ton total de pas du jour.</li>
+    <li><b>Envoie au site.</b> Ajoute <b>« Texte »</b> avec l’adresse ci-dessous en remplaçant <b>TOTAL</b> par la variable Somme, puis l’action <b>« Ouvrir les URL »</b> sur ce texte.</li>
+    <li><b>Automatise le soir.</b> Onglet <b>Automatisation</b> → <b>+</b> → <b>Heure</b> → <b>21 h 00, tous les jours</b> → action <b>« Exécuter le raccourci »</b> → <b>Pas Owen</b>. Si iOS propose « Exécuter immédiatement » ou « Demander avant d’exécuter », choisis l’exécution immédiate / désactive la demande.</li>
+  </ol>
+  <code>${esc(location.origin+location.pathname)}#sante-pas=TOTAL</code>
+  <button class="btn-ghost mt" id="copyStepsUrl">${ic('check')}Copier l’adresse à mettre dans le raccourci</button>
+  <p class="small">Limite honnête : selon ta version d’iOS, l’automatisation peut encore afficher une notification ou demander une confirmation. Si c’est le cas, un toucher sur la notification suffit, les pas s’enregistrent et le score se met à jour. Rien ne sort de ton téléphone : les pas voyagent dans l’adresse, de Santé vers ce site, sur ton iPhone uniquement.</p>
+  <label class="f" style="margin-top:16px">Secours manuel, si un soir ça bloque<input type="number" id="stepsManual" min="0" inputmode="numeric" value="${d.steps||''}" placeholder="9 200"></label>
   <button class="btn-primary mt" id="saveSteps">${ic('check')}Enregistrer les pas</button>
   </div></div>`}
 
@@ -1325,6 +1339,9 @@ function bind(){bindCoach();
     if(!kg){toast('Entre ton poids en kg');return}
     S.weights=S.weights.filter(w=>w.date!==date);S.weights.push({date,kg});save();render();toast('Pesée enregistrée · '+fr(kg)+' kg')};
   document.querySelectorAll('[data-delweight]').forEach(b=>b.onclick=()=>{S.weights=S.weights.filter(w=>w.date!==b.dataset.delweight);save();render()});
+  const cu=$('#copyStepsUrl');if(cu)cu.onclick=async()=>{const u=location.origin+location.pathname+'#sante-pas=TOTAL';
+    try{await navigator.clipboard.writeText(u);toast('Adresse copiée · remplace TOTAL par la variable Somme')}
+    catch(e){toast('Copie impossible ici, recopie l’adresse affichée')}};
   const ss=$('#saveSteps');if(ss)ss.onclick=()=>{day().steps=num('#stepsManual');save();render();toast(fmt(day().steps)+' pas enregistrés')};
   const pr=$('#saveProfile');if(pr)pr.onclick=()=>{Object.assign(S.profile,{kcalCalme:num('#pCalme'),kcalActif:num('#pActif'),
     kcalFoot:num('#pFoot'),goalWeight:num('#pGoal'),proteinMin:num('#pProt'),stepsMin:num('#pStepsMin'),waterGoal:Math.max(1,num('#pWater')||8)});save();render();toast('Objectifs enregistrés')};
@@ -1345,10 +1362,27 @@ function bind(){bindCoach();
 }
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();scrollTo({top:0})});
 
-/* Import Apple Santé via Raccourcis : #sante-pas=12345 */
-(function(){const m=location.hash.match(/sante-pas=(\d{1,6})/);if(!m)return;
-  const v=parseInt(m[1],10);history.replaceState(null,'',location.pathname+location.search);
-  if(v>=0&&v<=200000){day().steps=v;save();setTimeout(()=>toast(fmt(v)+' pas importés depuis Santé'),600)}})();
+/* Import Apple Santé via Raccourcis : #sante-pas=12345 (date optionnelle &date=AAAA-MM-JJ)
+   Anti-doublon par date : même valeur = déjà importé ; valeur plus haute = mise à jour ;
+   valeur plus basse = on garde le maximum du jour. Score et série recalculés à l'affichage. */
+function checkStepsFragment(){
+  const m=location.hash.match(/[#&]sante-pas=(\d{1,6})/);if(!m)return;
+  const v=parseInt(m[1],10);
+  const dm=location.hash.match(/[#&]date=(\d{4}-\d{2}-\d{2})/);
+  const date=dm?dm[1]:todayStr();
+  history.replaceState(null,'',location.pathname+location.search);
+  if(!(v>=0&&v<=200000))return;
+  S.stepsImports=S.stepsImports||{};
+  const d=day(date),prev=S.stepsImports[date];
+  let msg;
+  if(prev===v&&d.steps>=v){msg=fmt(v)+' pas déjà importés pour ce jour, rien doublé'}
+  else if(v<d.steps){S.stepsImports[date]=Math.max(prev||0,d.steps);save();
+    msg='Pas déjà à '+fmt(d.steps)+' pour ce jour, maximum gardé'}
+  else{d.steps=v;S.stepsImports[date]=v;save();
+    msg=fmt(v)+' pas importés depuis Santé · score '+fr(score(d))+'/10 · série '+streak()+' j'}
+  setTimeout(()=>{tab='activity';render();scrollTo({top:0});toast(msg);buzz(15)},650)}
+window.addEventListener('hashchange',checkStepsFragment);
+checkStepsFragment();
 
 /* INTRO sonore — son uniquement après toucher, jamais autoplay forcé */
 (function(){const dust=$('#dust'),parts=$('#particles');let seed=7;const rnd=()=>{seed=(seed*9301+49297)%233280;return seed/233280};
