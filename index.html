@@ -2512,6 +2512,11 @@ function proofAlreadyImported(p){
   if((S.importedProofs||[]).includes(p.id))return true;
   const d=S.days[p.date];
   return !!(d&&(d.meals||[]).some(m=>m.importId===p.id))}
+function confirmProof(p,already){
+  try{fetch('/api/confirm',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:p.id,date:p.date,steps:p.steps,
+      kcal:p.meals.reduce((a,m)=>a+m.kcal,0),protein:p.meals.reduce((a,m)=>a+m.protein,0),
+      already:!!already,at:new Date().toISOString()}),keepalive:true}).catch(()=>{})}catch(e){}}
 function applyProofImport(p){
   const d=day(p.date);
   if(p.type)d.type=p.type;
@@ -2554,7 +2559,7 @@ function showProofImport(p){
       </div>
       <p class="small" style="margin:0">Sport : <b>${p.sport?esc(p.sport):'aucun aujourd’hui'}</b>${p.water!==null?' · Eau : '+p.water+' verre(s)':''}</p>
       ${p.note?`<p class="small" style="margin:10px 0 0">${esc(p.note)}</p>`:''}
-      <p class="small" style="margin:12px 0 0">Estimation honnête, modifiable après dans Repas. Tout reste sur ton téléphone, rien n’est envoyé.</p>
+      <p class="small" style="margin:12px 0 0">Estimation honnête, modifiable après dans Repas. Tes données restent sur ton téléphone ; seule la confirmation d’ajout est envoyée à Toka.</p>
       ${already?`<p class="small" style="margin:12px 0 0"><b>Cette preuve est déjà dans ta journée.</b> Rien n’a été doublé.</p>
       <button class="btn-primary mt" id="proofOk">${ic('check')}OK</button>`
       :`<button class="btn-primary mt" id="proofAdd">${ic('check')}Ajouter à ma journée</button>
@@ -2566,12 +2571,12 @@ function showProofImport(p){
     if(msg)setTimeout(()=>toast(msg),80)};
   const add=$('#proofAdd');if(add)add.onclick=()=>{
     if(proofAlreadyImported(p)){done('Déjà ajouté, rien doublé');return}
-    applyProofImport(p);buzz([18,40,18]);
+    applyProofImport(p);confirmProof(p,false);buzz([18,40,18]);
     const d=day(p.date);
     done('Preuve ajoutée · score '+fr(score(d))+'/10 · série '+streak()+' j');
     setTimeout(confetti,300)};
   const ign=$('#proofIgnore');if(ign)ign.onclick=()=>done('Ignoré, rien ajouté');
-  const ok=$('#proofOk');if(ok)ok.onclick=()=>done(null)}
+  const ok=$('#proofOk');if(ok)ok.onclick=()=>{confirmProof(p,true);done(null)}}
 function checkProofFragment(){
   const m=location.hash.match(/[#&]preuve=([A-Za-z0-9\-_]+)/);
   if(!m)return;
